@@ -1,0 +1,16 @@
+--- a/pvr_drv.c
++++ b/pvr_drv.c
+@@ -629,12 +629,12 @@
+ pvr_ioctl_dev_query(struct drm_device *drm_dev, void *raw_args,
+ 		    struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl dev_query\n");
+ 	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+ 	struct drm_pvr_ioctl_dev_query_args *args = raw_args;
+ 	int idx;
+ 	int ret = -EINVAL;
+ 
++	pr_debug("PVRDBG: ioctl dev_query type=%u\n", args->type);
+ 	if (!drm_dev_enter(drm_dev, &idx))
+ 		return -EIO;
+ 
