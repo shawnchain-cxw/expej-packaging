@@ -1,0 +1,187 @@
+Subject: drm/imagination: apply the A733 board GPU operating point at probe
+
+Configure the dedicated PLL and GPU core before firmware startup. Select
+the GPU OPP voltage with the board VF mapping and restore the inherited
+settings on probe failure or device removal.
+
+--- a/Makefile
++++ b/Makefile
+@@ -10,3 +10,5 @@
+ 	pvr_vm_mips.o pvr_debugfs.o drm_gpuvm.o
+ 
+ ccflags-y += -I$(src)/include -include $(src)/pvr_compat.h
++
++CFLAGS_pvr_power.o += -I$(srctree)/bsp/include
+--- a/pvr_power.c
++++ b/pvr_power.c
+@@ -12,13 +12,16 @@
+ #include <drm/drm_managed.h>
+ #include <linux/cleanup.h>
+ #include <linux/clk.h>
++#include <linux/delay.h>
+ #include <linux/interrupt.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_domain.h>
+ #include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
+ #include <linux/reset.h>
++#include <sunxi-sid.h>
+ #include <linux/timer.h>
+ #include <linux/types.h>
+ #include <linux/workqueue.h>
+@@ -260,10 +263,141 @@
+ 	}
+ }
+ 
++#define A733_DEFAULT_GPU_HZ 1008000000UL
++
++/* The IMG GPU binding uses the high byte of SID word 0x4c as a key
++ * into vf_mapping_table. Unknown keys use the board's vfdefault column.
++ */
++static int a733_gpu_voltage(struct device *dev, u32 *uv, char *prop, size_t size)
++{
++	struct device_node *map, *table, *opp;
++	u32 sid = U32_MAX, key, bin;
++	int i, cells, err = -ENOENT;
++
++	strscpy(prop, "opp-microvolt-vfdefault", size);
++	map = of_find_node_by_name(NULL, "vf_mapping_table");
++	if (map && !sunxi_get_module_param_from_sid(&sid, 0x4c, sizeof(sid))) {
++		cells = of_property_count_u32_elems(map, "table");
++		for (i = 0; i + 1 < cells; i += 2) {
++			if (!of_property_read_u32_index(map, "table", i, &key) &&
++			    key == (sid >> 24) &&
++			    !of_property_read_u32_index(map, "table", i + 1, &bin)) {
++				snprintf(prop, size, "opp-microvolt-vf%04x", bin);
++				break;
++			}
++		}
++	}
++	of_node_put(map);
++
++	table = of_parse_phandle(dev->of_node, "operating-points-v2", 0);
++	if (!table)
++		return -ENOENT;
++	for_each_available_child_of_node(table, opp) {
++		u64 hz;
++
++		if (of_property_read_u64(opp, "opp-hz", &hz) || hz != A733_DEFAULT_GPU_HZ)
++			continue;
++		err = of_property_read_u32(opp, prop, uv);
++		of_node_put(opp);
++		break;
++	}
++	of_node_put(table);
++	return err;
++}
++
++struct a733_boot_clock {
++	struct device *dev;
++	struct clk *core, *pll, *old_parent;
++	struct regulator *supply;
++	unsigned long old_core_hz, old_pll_hz;
++	int old_uv;
++};
++
++static void a733_restore_boot_clock(void *data)
++{
++	struct a733_boot_clock *c = data;
++	int err;
++
++	/* Restore the inherited clocks before releasing the voltage request. */
++	err = clk_set_rate(c->pll, c->old_pll_hz);
++	if (!err)
++		err = clk_set_parent(c->core, c->old_parent);
++	if (!err)
++		err = clk_set_rate(c->core, c->old_core_hz);
++	if (!err && clk_get_rate(c->core) == c->old_core_hz)
++		err = regulator_set_voltage(c->supply, c->old_uv, INT_MAX);
++	else if (!err)
++		err = -EIO;
++	if (err)
++		dev_err(c->dev, "failed to restore GPU boot clock or voltage: %d\n", err);
++	regulator_disable(c->supply);
++}
++
++static int a733_set_default_clock(struct pvr_device *pvr_dev)
++{
++	struct device *dev = from_pvr_device(pvr_dev)->dev;
++	struct a733_boot_clock *c;
++	char prop[40];
++	u32 uv;
++	int err, actual_uv;
++
++	err = a733_gpu_voltage(dev, &uv, prop, sizeof(prop));
++	if (err || !uv || uv > INT_MAX)
++		return dev_err_probe(dev, err ?: -EINVAL, "missing 1008 MHz GPU voltage\n");
++
++	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
++	if (!c)
++		return -ENOMEM;
++	c->dev = dev;
++	c->core = pvr_dev->core_clk;
++	c->pll = pvr_dev->a733_parent_clk;
++	c->old_parent = clk_get_parent(c->core);
++	c->old_core_hz = clk_get_rate(c->core);
++	c->old_pll_hz = clk_get_rate(c->pll);
++	if (!c->old_parent || !c->old_core_hz || !c->old_pll_hz)
++		return -EINVAL;
++	c->supply = devm_regulator_get(dev, "gpu");
++	if (IS_ERR(c->supply))
++		return dev_err_probe(dev, PTR_ERR(c->supply), "failed to get GPU supply\n");
++	c->old_uv = regulator_get_voltage(c->supply);
++	if (c->old_uv <= 0)
++		return dev_err_probe(dev, c->old_uv ?: -EINVAL, "unknown GPU voltage\n");
++	err = regulator_enable(c->supply);
++	if (err)
++		return err;
++	err = devm_add_action_or_reset(dev, a733_restore_boot_clock, c);
++	if (err)
++		return err;
++
++	err = regulator_set_voltage(c->supply, max_t(int, c->old_uv, uv), INT_MAX);
++	if (err)
++		return dev_err_probe(dev, err, "failed to set GPU supply\n");
++	usleep_range(200, 300);
++	actual_uv = regulator_get_voltage(c->supply);
++	if (actual_uv < (int)uv)
++		return dev_err_probe(dev, actual_uv < 0 ? actual_uv : -ERANGE,
++				     "GPU supply below requested operating point\n");
++
++	err = clk_set_rate(c->pll, A733_DEFAULT_GPU_HZ);
++	if (!err)
++		err = clk_set_parent(c->core, c->pll);
++	if (!err)
++		err = clk_set_rate(c->core, A733_DEFAULT_GPU_HZ);
++	if (err || !clk_is_match(clk_get_parent(c->core), c->pll) ||
++	    clk_get_rate(c->pll) != A733_DEFAULT_GPU_HZ ||
++	    clk_get_rate(c->core) != A733_DEFAULT_GPU_HZ)
++		return dev_err_probe(dev, err ?: -ERANGE, "failed to set GPU default clock\n");
++
++	dev_info(dev, "GPU boot clock %lu Hz, %s=%u uV, supply %d uV\n",
++		 clk_get_rate(c->core), prop, uv, actual_uv);
++	return 0;
++}
++
+ int pvr_power_init_a733_parent(struct pvr_device *pvr_dev)
+ {
+ 	struct device *dev = from_pvr_device(pvr_dev)->dev;
+ 	struct clk *clk;
++	int err;
+ 
+ 	if (!of_device_is_compatible(dev->of_node, "img,gpu") ||
+ 	    !of_machine_is_compatible("radxa,cubie-a7a"))
+@@ -274,7 +408,10 @@
+ 		return dev_err_probe(dev, PTR_ERR(clk), "failed to get GPU clk_parent\n");
+ 
+ 	pvr_dev->a733_parent_clk = clk;
+-	return devm_add_action_or_reset(dev, pvr_power_drop_a733_parent, pvr_dev);
++	err = devm_add_action_or_reset(dev, pvr_power_drop_a733_parent, pvr_dev);
++	if (err)
++		return err;
++	return a733_set_default_clock(pvr_dev);
+ }
+ 
+ int

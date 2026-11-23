@@ -19,12 +19,16 @@ trap 'rm -rf "$work"' EXIT
 release="$kernel-aw2511"
 recipe=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 package="expej-powervr-$release"
-version="$kernel+expej0078-4"
+version="$kernel+expej0079-1"
 root="$work/package"
 
 download() {
     local url=$1 destination=$2 digest=$3
-    curl --fail --silent --show-error --location --retry 3 "$url" --output "$destination"
+    if [[ -n ${EXPEJ_POWERVR_INPUTS:-} ]]; then
+        cp -- "$EXPEJ_POWERVR_INPUTS/${url##*/}" "$destination"
+    else
+        curl --fail --silent --show-error --location --retry 3 "$url" --output "$destination"
+    fi
     printf '%s  %s\n' "$digest" "$destination" | sha256sum --check --status
 }
 
@@ -47,21 +51,20 @@ tar -xzf "$work/source.tgz" -C "$source_dir" --strip-components=1 \
     --exclude='*.mod.c' --exclude=Module.symvers --exclude=modules.order
 for prefix in 0001 0002 0003 0004 0005 0006 0007; do
     case "$prefix" in
-        0001) name=pvr_fw-add-os_config_flags-test-knob-for-the-firmwar ;;
-        0002) name=pvr_queue-check-paired-and-chained-fragment-commands ;;
-        0003) name=drm-imagination-acquire-vm_ctx-lock-before-mapping-m ;;
-        0004) name=drm-imagination-Propagate-map-failures-correctly-fro ;;
-        0005) name=drm-imagination-Fix-page-count-for-page-table-for-ma ;;
-        0006) name=drm-imagination-Size-page-table-preallocation-by-dev ;;
-        0007) name=drm-imagination-Fix-reference-and-vm_bo-handling-in- ;;
+        0001) name=pvr_fw-add-os_config_flags-test-knob-for-the-firmwar digest=9592b17eb9d98260eee829a1e5d65ff942014d005243ee5cdd8e857ea2866e94 ;;
+        0002) name=pvr_queue-check-paired-and-chained-fragment-commands digest=f3159de3005df0c175c721a62dfb9e69395f468c8f0947e512b057d76a0e7e2b ;;
+        0003) name=drm-imagination-acquire-vm_ctx-lock-before-mapping-m digest=e39f5cbf62f3d04867478c434d90b1ff35b52e744e7a78d188119c16d70a0b63 ;;
+        0004) name=drm-imagination-Propagate-map-failures-correctly-fro digest=fafd546b3d8c80823a6a274f9ea7b75cbfb67e585f5687e5aea99410acd23334 ;;
+        0005) name=drm-imagination-Fix-page-count-for-page-table-for-ma digest=a4d0c3563aae0f86a954b0ea4c946201679b64f4c76b3612c13ac8144c30606a ;;
+        0006) name=drm-imagination-Size-page-table-preallocation-by-dev digest=a7e23fcfd3815e94d99ad66cd73caee070e06e85f7f19936c36c8f32ecd45cd3 ;;
+        0007) name=drm-imagination-Fix-reference-and-vm_bo-handling-in- digest=b623c4674c5c04f4916a4b0512824f0efee8113feea914907a5d1408901759e4 ;;
     esac
     file="$prefix-$name.patch"
-    curl --fail --silent --show-error --location --retry 3 \
-        "$project/kernel/powervr-backport/$file" --output "$work/$file"
+    download "$project/kernel/powervr-backport/$file" "$work/$file" "$digest"
     (cd "$source_dir" && git apply "$work/$file")
 done
 for name in module-metadata firmware-statistics core-count serialized-submission \
-            benchmark-scheduling clock-parent fragment-submission-order; do
+            benchmark-scheduling clock-parent fragment-submission-order a733-boot-clock; do
     (cd "$source_dir" && git apply "$recipe/powervr/$name.patch")
 done
 
@@ -101,7 +104,7 @@ EOF
 done
 
 {
-    printf 'Packaging commit: %s\nModule build: 0078\nTarget release: %s\n' "$commit" "$release"
+    printf 'Packaging commit: %s\nModule build: 0079\nTarget release: %s\n' "$commit" "$release"
     printf 'Headers SHA-256: %s\nBase backport commit: %s\n' "$headers_digest" "$revision"
     readelf -n "$module" | grep 'Build ID:'
     modinfo "$module" | grep -Ev '^(filename|parm):'
