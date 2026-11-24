@@ -1,0 +1,74 @@
+--- a/pvr_queue.c
++++ b/pvr_queue.c
+@@ -692,7 +692,7 @@
+  * pvr_queue_update_active_state_locked() - Update the queue active state.
+  * @queue: Queue to update the state on.
+  *
+- * Locked version of pvr_queue_update_active_state(). Must be called with
++ * Must be called with
+  * pvr_device::queue::lock held.
+  */
+ static void pvr_queue_update_active_state_locked(struct pvr_queue *queue)
+@@ -714,25 +714,23 @@
+ 		list_move_tail(&queue->node, &pvr_dev->queues.active);
+ }
+ 
+-/**
+- * pvr_queue_update_active_state() - Update the queue active state.
+- * @queue: Queue to update the state on.
+- *
+- * Active state is based on the in_flight_job_count value.
+- *
+- * Updating the active state implies moving the queue in or out of the
+- * active queue list, which also defines whether the queue is checked
+- * or not when a FW event is received.
+- *
+- * This function should be called any time a job is submitted or it done
+- * fence is signaled.
+- */
+-static void pvr_queue_update_active_state(struct pvr_queue *queue)
+-{
+-	struct pvr_device *pvr_dev = queue->ctx->pvr_dev;
++/* Publish all queues in a firmware kick before writing any of its commands.
++ * Paired partial and final fragment jobs share one fragment queue.
++ */
++static void pvr_queue_account_submission(struct pvr_job *job)
++{
++	struct pvr_device *pvr_dev = job->pvr_dev;
++	struct pvr_queue *queue = container_of(job->base.sched, struct pvr_queue, scheduler);
+ 
+ 	mutex_lock(&pvr_dev->queues.lock);
++	atomic_inc(&queue->in_flight_job_count);
+ 	pvr_queue_update_active_state_locked(queue);
++	if (job->paired_job) {
++		struct pvr_queue *frag_queue = job->ctx->queues.fragment;
++
++		atomic_add(job->chained_job ? 2 : 1, &frag_queue->in_flight_job_count);
++		pvr_queue_update_active_state_locked(frag_queue);
++	}
+ 	mutex_unlock(&pvr_dev->queues.lock);
+ }
+ 
+@@ -791,13 +789,6 @@
+ 	unsigned long index;
+ 	u32 ufo_count = 0;
+ 
+-	/* We need to add the queue to the active list before updating the CCCB,
+-	 * otherwise we might miss the FW event informing us that something
+-	 * happened on this queue.
+-	 */
+-	atomic_inc(&queue->in_flight_job_count);
+-	pvr_queue_update_active_state(queue);
+-
+ 	xa_for_each(&job->base.dependencies, index, fence) {
+ 		jfence = to_pvr_queue_job_fence(fence);
+ 		if (!jfence)
+@@ -944,7 +935,7 @@
+ 			return ERR_PTR(err);
+ 	}
+ 
+-	/* Submit our job to the CCCB */
++	pvr_queue_account_submission(job);
+ 	pvr_queue_submit_job_to_cccb(job);
+ 
+ 	if (job->paired_job) {
