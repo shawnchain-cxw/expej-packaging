@@ -4,6 +4,7 @@ set -eu
 version=$1
 abi=$2
 out=$3
+previous=${4:-}
 case "$version" in ''|*[!a-z0-9.+~-]*) exit 2;; esac
 case "$abi" in ''|*[!a-z0-9.+~-]*) exit 2;; esac
 stage=$(mktemp -d)
@@ -13,12 +14,22 @@ mkdir -p "$stage/DEBIAN" "$stage/boot" "$stage/usr/lib" "$stage/usr/share/u-boot
 ln -s "a7a-display-kernel/$version/Image" "$stage/boot/vmlinuz-$alias"
 ln -s "initrd.img-$abi" "$stage/boot/initrd.img-$alias"
 ln -s "linux-image-$abi" "$stage/usr/lib/linux-image-$alias"
+previous_dep=
+if [ -n "$previous" ]; then
+    case "$previous" in *[!a-z0-9.+~-]*) exit 2;; esac
+    [ "$previous" != "$version" ]
+    fallback="$alias-previous"
+    ln -s "a7a-display-kernel/$previous/Image" "$stage/boot/vmlinuz-$fallback"
+    ln -s "initrd.img-$abi" "$stage/boot/initrd.img-$fallback"
+    ln -s "linux-image-$abi" "$stage/usr/lib/linux-image-$fallback"
+    previous_dep=", a7a-display-kernel-$previous (= $previous)"
+fi
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: a7a-display-kernel-default
 Version: $version
 Architecture: arm64
 Maintainer: Shawn Chain <w243698397@gmail.com>
-Depends: a7a-display-kernel-$version (= $version), linux-image-$abi, u-boot-menu
+Depends: a7a-display-kernel-$version (= $version), linux-image-$abi, u-boot-menu$previous_dep
 Description: Boot the selected A733 display kernel with the matching stock initrd and device tree
 CONTROL
 cat > "$stage/usr/share/u-boot-menu/conf.d/zz-a7a-display.conf" <<'CONF'
