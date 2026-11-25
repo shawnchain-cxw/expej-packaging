@@ -1,0 +1,53 @@
+--- a/pvr_job.c
++++ b/pvr_job.c
+@@ -682,9 +682,28 @@
+ 		update_job_resvs(job_data[i].job);
+ }
+ 
++/*
++ * A paired fragment is prepared by the geometry scheduler. DRM may dismiss
++ * a dependency from that scheduler immediately (same entity or pipelining).
++ * Returning it again from prepare_job would keep the scheduler in its retry
++ * loop. Let the fragment scheduler wait on such a fence in its own right.
++ * The explicit geometry-to-fragment edge is handled by the combined kick.
++ */
++static bool frag_dep_needs_separate_submit(struct pvr_job *geom_job,
++					   struct dma_fence *fence)
++{
++	struct drm_sched_fence *dep = to_drm_sched_fence(fence);
++
++	return dep && dep->sched == geom_job->base.s_fence->sched &&
++	       fence != &geom_job->base.s_fence->scheduled &&
++	       !dma_fence_is_signaled(fence);
++}
++
+ static bool can_combine_jobs(struct pvr_job *a, struct pvr_job *b)
+ {
+ 	struct pvr_job *geom_job = a, *frag_job = b;
++	struct dma_fence *f;
++	unsigned long index;
+ 
+ 	/* Geometry and fragment jobs can be combined if they are queued to the
+ 	 * same context and targeting the same HWRT.
+@@ -695,6 +714,11 @@
+ 	    a->hwrt != b->hwrt)
+ 		return false;
+ 
++	xa_for_each(&frag_job->base.dependencies, index, f) {
++		if (frag_dep_needs_separate_submit(geom_job, f))
++			return false;
++	}
++
+ 	/* We combine when we see an explicit geom -> frag dep. */
+ 	return drm_sched_job_has_dependency(&frag_job->base,
+ 					    &geom_job->base.s_fence->scheduled);
+@@ -727,7 +751,8 @@
+ 	xa_for_each(&frag_job->base.dependencies, index, f) {
+ 		if (dma_fence_is_signaled(f))
+ 			continue;
+-		if (!drm_sched_job_has_dependency(&geom_job->base, f))
++		if (frag_dep_needs_separate_submit(geom_job, f) ||
++		    !drm_sched_job_has_dependency(&geom_job->base, f))
+ 			return false;
+ 	}
+ 
