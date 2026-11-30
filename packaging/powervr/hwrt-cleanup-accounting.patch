@@ -1,0 +1,64 @@
+--- a/pvr_cccb.c
++++ b/pvr_cccb.c
+@@ -245,7 +245,7 @@
+ 				 u32 geom_ctx_fw_addr,
+ 				 u32 frag_ctx_fw_addr,
+ 				 struct pvr_hwrt_data *hwrt,
+-				 bool frag_is_pr)
++				 bool frag_is_pr_only)
+ {
+ 	struct rogue_fwif_kccb_cmd cmd_kick = {
+ 		.cmd_type = ROGUE_FWIF_KCCB_CMD_COMBINED_GEOM_FRAG_KICK,
+@@ -254,10 +254,11 @@
+ 	fill_cmd_kick_data(geom_cccb, geom_ctx_fw_addr, hwrt,
+ 			   &cmd_kick.cmd_data.combined_geom_frag_cmd_kick_data.geom_cmd_kick_data);
+ 
+-	/* If this is a partial-render job, we don't attach resources to cleanup-ctl array,
+-	 * because the resources are already retained by the geometry job.
++	/* If this kick only carries a partial-render fragment job, we don't attach
++	 * resources to cleanup-ctl array, because the resources are already retained
++	 * by the geometry job. A chained final fragment job needs its own reference.
+ 	 */
+-	fill_cmd_kick_data(frag_cccb, frag_ctx_fw_addr, frag_is_pr ? NULL : hwrt,
++	fill_cmd_kick_data(frag_cccb, frag_ctx_fw_addr, frag_is_pr_only ? NULL : hwrt,
+ 			   &cmd_kick.cmd_data.combined_geom_frag_cmd_kick_data.frag_cmd_kick_data);
+ 
+ 	/* Make sure the writes to the CCCB are flushed before sending the KICK. */
+--- a/pvr_cccb.h
++++ b/pvr_cccb.h
+@@ -68,7 +68,7 @@
+ 				      u32 geom_ctx_fw_addr,
+ 				      u32 frag_ctx_fw_addr,
+ 				      struct pvr_hwrt_data *hwrt,
+-				      bool frag_is_pr);
++				      bool frag_is_pr_only);
+ bool pvr_cccb_cmdseq_fits(struct pvr_cccb *pvr_cccb, size_t size);
+ 
+ /**
+--- a/pvr_queue.c
++++ b/pvr_queue.c
+@@ -957,14 +957,22 @@
+ 						 frag_queue->ctx_offset,
+ 						 job->hwrt,
+ 						 frag_job->fw_ccb_cmd_type ==
+-						 ROGUE_FWIF_CCB_CMD_TYPE_FRAG_PR);
++						 ROGUE_FWIF_CCB_CMD_TYPE_FRAG_PR &&
++						 !geom_job->chained_job);
+ 	} else {
+ 		struct pvr_queue *queue = container_of(job->base.sched,
+ 						       struct pvr_queue, scheduler);
++		/* The firmware counts the geometry and final fragment commands
++		 * as executed, but not a partial render. The geometry job
++		 * already retains the HWRT for a separate partial render.
++		 */
++		struct pvr_hwrt_data *hwrt =
++			job->fw_ccb_cmd_type == ROGUE_FWIF_CCB_CMD_TYPE_FRAG_PR ?
++			NULL : job->hwrt;
+ 
+ 		pvr_cccb_send_kccb_kick(pvr_dev, &queue->cccb,
+ 					pvr_context_get_fw_addr(job->ctx) + queue->ctx_offset,
+-					job->hwrt);
++					hwrt);
+ 	}
+ 
+ 	return dma_fence_get(job->done_fence);
