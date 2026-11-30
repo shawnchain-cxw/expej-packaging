@@ -1,0 +1,95 @@
+--- a/pvr_job.c
++++ b/pvr_job.c
+@@ -683,20 +683,16 @@ update_job_resvs_for_each(struct pvr_job_data *job_data, u32 job_count)
+ }
+ 
+ /*
+- * A paired fragment is prepared by the geometry scheduler. DRM may dismiss
+- * a dependency from that scheduler immediately (same entity or pipelining).
+- * Returning it again from prepare_job would keep the scheduler in its retry
+- * loop. Let the fragment scheduler wait on such a fence in its own right.
+- * The explicit geometry-to-fragment edge is handled by the combined kick.
++ * A paired fragment is prepared by the geometry scheduler. Earlier jobs of
++ * that queue are ordered before it, see pvr_queue_dep_is_ordered(). A fragment
++ * that waits for its own geometry job to finish must be submitted separately,
++ * because the geometry scheduler cannot wait for a job it has yet to run. The
++ * explicit geometry-to-fragment edge is handled by the combined kick.
+  */
+ static bool frag_dep_needs_separate_submit(struct pvr_job *geom_job,
+ 					   struct dma_fence *fence)
+ {
+-	struct drm_sched_fence *dep = to_drm_sched_fence(fence);
+-
+-	return dep && dep->sched == geom_job->base.s_fence->sched &&
+-	       fence != &geom_job->base.s_fence->scheduled &&
+-	       !dma_fence_is_signaled(fence);
++	return fence == &geom_job->base.s_fence->finished;
+ }
+ 
+ static bool can_combine_jobs(struct pvr_job *a, struct pvr_job *b)
+@@ -749,7 +745,8 @@ static bool can_chain_frag_job(struct pvr_job *geom_job, struct pvr_job *pr_job,
+ 		return false;
+ 
+ 	xa_for_each(&frag_job->base.dependencies, index, f) {
+-		if (dma_fence_is_signaled(f))
++		if (dma_fence_is_signaled(f) ||
++		    pvr_queue_dep_is_ordered(geom_job, f))
+ 			continue;
+ 		if (frag_dep_needs_separate_submit(geom_job, f) ||
+ 		    !drm_sched_job_has_dependency(&geom_job->base, f))
+--- a/pvr_queue.c
++++ b/pvr_queue.c
+@@ -552,6 +552,31 @@ pvr_queue_get_job_kccb_fence(struct pvr_queue *queue, struct pvr_job *job)
+ 	return kccb_fence;
+ }
+ 
++/**
++ * pvr_queue_dep_is_ordered() - Check if a dependency is an earlier job of a geometry queue.
++ * @geom_job: Geometry job which submits a paired or chained fragment job.
++ * @fence: Dependency of the fragment job.
++ *
++ * Each queue has its own scheduler with a single entity. A job's fences only
++ * become visible once it is queued, so a dependency from @geom_job's scheduler,
++ * other than @geom_job itself, was queued earlier. It is submitted before
++ * @geom_job, and the firmware completes a queue's jobs in order.
++ *
++ * DRM drops such a dependency at once, so prepare_job() must not return it
++ * again: the scheduler would keep retrying until the fence signals.
++ * pvr_queue_write_job_to_cccb() still makes the fragment job wait for it
++ * in the firmware.
++ *
++ * Returns: True if the scheduler does not have to wait for @fence.
++ */
++bool pvr_queue_dep_is_ordered(struct pvr_job *geom_job, struct dma_fence *fence)
++{
++	struct drm_sched_fence *geom_fence = geom_job->base.s_fence;
++	struct drm_sched_fence *dep = to_drm_sched_fence(fence);
++
++	return dep && dep != geom_fence && dep->sched == geom_fence->sched;
++}
++
+ static struct dma_fence *
+ pvr_queue_get_frag_job_dep(struct pvr_job *job, struct pvr_job *frag_job)
+ {
+@@ -567,6 +592,10 @@ pvr_queue_get_frag_job_dep(struct pvr_job *job, struct pvr_job *frag_job)
+ 		if (f == &job->base.s_fence->scheduled)
+ 			continue;
+ 
++		/* Skip earlier jobs of this queue, which DRM would not wait for. */
++		if (pvr_queue_dep_is_ordered(job, f))
++			continue;
++
+ 		return dma_fence_get(f);
+ 	}
+ 
+--- a/pvr_queue.h
++++ b/pvr_queue.h
+@@ -154,6 +154,8 @@ bool pvr_queue_fence_is_ufo_backed(struct dma_fence *f);
+ 
+ int pvr_queue_job_init(struct pvr_job *job);
+ 
++bool pvr_queue_dep_is_ordered(struct pvr_job *geom_job, struct dma_fence *fence);
++
+ bool pvr_queue_frag_chain_can_fit(struct pvr_job *pr_job, struct pvr_job *frag_job);
+ 
+ void pvr_queue_job_cleanup(struct pvr_job *job);
