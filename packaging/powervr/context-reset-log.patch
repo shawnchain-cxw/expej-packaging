@@ -1,0 +1,31 @@
+--- a/pvr_ccb.c
++++ b/pvr_ccb.c
+@@ -10,6 +10,7 @@
+ #include "pvr_power.h"
+ 
+ #include <drm/drm_managed.h>
++#include <drm/drm_print.h>
+ #include <linux/compiler.h>
+ #include <linux/delay.h>
+ #include <linux/jiffies.h>
+@@ -147,7 +148,20 @@
+ 
+ 	case ROGUE_FWIF_FWCCB_CMD_FREELIST_GROW:
+ 		pvr_free_list_process_grow_req(pvr_dev, &cmd->cmd_data.cmd_free_list_gs);
++		break;
++
++	case ROGUE_FWIF_FWCCB_CMD_CONTEXT_RESET_NOTIFICATION: {
++		const struct rogue_fwif_fwccb_cmd_context_reset_data *data =
++			&cmd->cmd_data.cmd_context_reset_notification;
++
++		drm_warn(from_pvr_device(pvr_dev),
++			 "Context reset: ctx=%u reason=%u dm=%u job=%u flags=0x%x pc=0x%llx fault=0x%llx\n",
++			 data->server_common_context_id, (u32)data->reset_reason, data->dm,
++			 data->reset_job_ref, data->flags,
++			 (unsigned long long)data->pc_address,
++			 (unsigned long long)data->fault_address);
+ 		break;
++	}
+ 
+ 	case ROGUE_FWIF_FWCCB_CMD_UPDATE_STATS: {
+ 		const struct rogue_fwif_fwccb_cmd_update_stats_data *stats =

@@ -1,0 +1,131 @@
+--- a/pvr_cccb.h
++++ b/pvr_cccb.h
+@@ -72,6 +72,16 @@
+ bool pvr_cccb_cmdseq_fits(struct pvr_cccb *pvr_cccb, size_t size);
+ 
+ /**
++ * pvr_cccb_is_idle() - Whether the firmware has consumed all written commands.
++ * @pvr_cccb: Client CCB that no longer accepts new commands.
++ */
++static __always_inline bool
++pvr_cccb_is_idle(struct pvr_cccb *pvr_cccb)
++{
++	return READ_ONCE(pvr_cccb->ctrl->read_offset) == READ_ONCE(pvr_cccb->write_offset);
++}
++
++/**
+  * pvr_cccb_get_size_of_cmd_with_hdr() - Get the size of a command and its header.
+  * @cmd_size: Command size.
+  *
+--- a/pvr_queue.c
++++ b/pvr_queue.c
+@@ -1614,6 +1614,20 @@
+ 	drm_sched_entity_destroy(&queue->entity);
+ 	dma_fence_put(queue->last_queued_job_scheduled_fence);
+ 	queue->last_queued_job_scheduled_fence = NULL;
++}
++
++/**
++ * pvr_queue_is_idle() - Check whether a killed queue has work left on the GPU.
++ * @queue: Queue to check. Its context's queues must all have been killed.
++ *
++ * A geometry job can write and kick its paired and chained fragment jobs
++ * before drm_sched runs them. If drm_sched then cancels those jobs, neither
++ * their fences nor their job count tell when the GPU is done. The client CCB
++ * offsets cover everything that was written.
++ */
++bool pvr_queue_is_idle(struct pvr_queue *queue)
++{
++	return pvr_cccb_is_idle(&queue->cccb);
+ }
+ 
+ /**
+--- a/pvr_queue.h
++++ b/pvr_queue.h
+@@ -169,6 +169,8 @@
+ 
+ void pvr_queue_kill(struct pvr_queue *queue);
+ 
++bool pvr_queue_is_idle(struct pvr_queue *queue);
++
+ void pvr_queue_destroy(struct pvr_queue *queue);
+ 
+ void pvr_queue_process(struct pvr_queue *queue);
+--- a/pvr_context.c
++++ b/pvr_context.c
+@@ -18,9 +18,12 @@
+ #include <drm/drm_auth.h>
+ #include <drm/drm_managed.h>
+ 
++#include <drm/drm_print.h>
+ #include <linux/bug.h>
++#include <linux/delay.h>
+ #include <linux/errno.h>
+ #include <linux/kernel.h>
++#include <linux/ktime.h>
+ #include <linux/list.h>
+ #include <linux/sched.h>
+ #include <linux/slab.h>
+@@ -265,6 +268,50 @@
+ 	case DRM_PVR_CTX_TYPE_TRANSFER_FRAG:
+ 		pvr_queue_kill(ctx->queues.transfer);
+ 		break;
++	}
++}
++
++#define PVR_CONTEXT_IDLE_TIMEOUT_MS 1000
++
++static bool pvr_context_is_idle(struct pvr_context *ctx)
++{
++	switch (ctx->type) {
++	case DRM_PVR_CTX_TYPE_RENDER:
++		return pvr_queue_is_idle(ctx->queues.geometry) &&
++		       pvr_queue_is_idle(ctx->queues.fragment);
++	case DRM_PVR_CTX_TYPE_COMPUTE:
++		return pvr_queue_is_idle(ctx->queues.compute);
++	case DRM_PVR_CTX_TYPE_TRANSFER_FRAG:
++		return pvr_queue_is_idle(ctx->queues.transfer);
++	}
++
++	return true;
++}
++
++/**
++ * pvr_context_wait_idle() - Wait for work already submitted to the firmware.
++ * @ctx: Context whose queues have all been killed.
++ *
++ * Job references can be dropped, or the VM unmapped, while the GPU still
++ * executes commands from this context. Either one can make it fault and reset
++ * unrelated contexts. Bound the wait so that a hung GPU cannot block teardown.
++ */
++static void pvr_context_wait_idle(struct pvr_context *ctx)
++{
++	struct pvr_device *pvr_dev = ctx->pvr_dev;
++	ktime_t deadline = ktime_add_ms(ktime_get(), PVR_CONTEXT_IDLE_TIMEOUT_MS);
++
++	while (!pvr_context_is_idle(ctx)) {
++		if (READ_ONCE(pvr_dev->lost))
++			return;
++
++		if (ktime_after(ktime_get(), deadline)) {
++			drm_warn(from_pvr_device(pvr_dev),
++				 "Context %u still busy at teardown\n", ctx->ctx_id);
++			return;
++		}
++
++		usleep_range(100, 500);
+ 	}
+ }
+ 
+@@ -423,6 +470,11 @@
+ 	/* Make sure nothing can be queued to the queues after that point. */
+ 	pvr_context_kill_queues(ctx);
+ 
++	/* Cancelled jobs may still be running on the GPU. Wait before dropping
++	 * a reference or letting the caller unmap the VM.
++	 */
++	pvr_context_wait_idle(ctx);
++
+ 	/* Release the reference held by the handle set. */
+ 	pvr_context_put(ctx);
+ 
