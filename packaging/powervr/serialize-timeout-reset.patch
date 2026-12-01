@@ -1,0 +1,30 @@
+diff --git a/pvr_queue.c b/pvr_queue.c
+index 3083ff0..1fd2059 100644
+--- a/pvr_queue.c
++++ b/pvr_queue.c
+@@ -1079,6 +1079,16 @@ pvr_queue_timedout_job(struct drm_sched_job *s_job)
+ 
+ 	dev_err(sched->dev, "Job timeout\n");
+ 
++	/*
++	 * A reset stops every queue and starts it again later. In between, the
++	 * pending jobs have no parent fence, and their done callbacks are
++	 * removed. drm_sched_stop() would then wait for a finished fence that
++	 * nothing signals. It is not safe to run it twice for one scheduler,
++	 * so wait for a running reset, and keep a new one out until this
++	 * queue has been started again.
++	 */
++	down_read(&pvr_dev->reset_sem);
++
+ 	/* Before we stop the scheduler, make sure the queue is out of any list, so
+ 	 * any call to pvr_queue_update_active_state_locked() that might happen
+ 	 * until the scheduler is really stopped doesn't end up re-inserting the
+@@ -1117,6 +1127,8 @@ pvr_queue_timedout_job(struct drm_sched_job *s_job)
+ 
+ 	drm_sched_start(sched, true); /* 6.6: bool full_recovery */
+ 
++	up_read(&pvr_dev->reset_sem);
++
+ 	return DRM_GPU_SCHED_STAT_NOMINAL;
+ }
+ 
