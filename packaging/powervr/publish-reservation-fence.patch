@@ -1,0 +1,113 @@
+--- a/include/uapi/drm/pvr_drm.h
++++ b/include/uapi/drm/pvr_drm.h
+@@ -108,6 +108,15 @@
+ #define DRM_IOCTL_PVR_CREATE_HWRT_DATASET PVR_IOCTL(0x0b, DRM_IOWR, create_hwrt_dataset)
+ #define DRM_IOCTL_PVR_DESTROY_HWRT_DATASET PVR_IOCTL(0x0c, DRM_IOW, destroy_hwrt_dataset)
+ #define DRM_IOCTL_PVR_SUBMIT_JOBS PVR_IOCTL(0x0d, DRM_IOW, submit_jobs)
++
++/* Publish a binary completion fence without allocating an intermediate sync file. */
++struct drm_pvr_ioctl_publish_syncobj_args {
++	__s32 dma_buf_fd;
++	__u32 syncobj;
++	__u32 flags; /* DMA_BUF_SYNC_READ or DMA_BUF_SYNC_WRITE */
++	__u32 padding;
++};
++#define DRM_IOCTL_PVR_PUBLISH_SYNCOBJ PVR_IOCTL(0x3e, DRM_IOW, publish_syncobj)
+ 
+ /**
+  * DOC: PowerVR IOCTL DEV_QUERY interface
+@@ -488,6 +497,7 @@
+ 
+ 	/** @DRM_PVR_DEV_QUERY_TIMESTAMP_BUFFER: Supports ranged timestamp writes. */
+ 	DRM_PVR_DEV_QUERY_TIMESTAMP_BUFFER,
++	DRM_PVR_DEV_QUERY_EXPEJ_PUBLISH_SYNCOBJ = 0x45585001,
+ };
+ 
+ /**
+--- a/pvr_drv.c
++++ b/pvr_drv.c
+@@ -17,12 +17,17 @@
+ #include "pvr_vm.h"
+ 
+ #include <uapi/drm/pvr_drm.h>
++#include <uapi/linux/dma-buf.h>
+ 
+ #include <drm/drm_device.h>
+ #include <drm/drm_drv.h>
+ #include <drm/drm_file.h>
+ #include <drm/drm_gem.h>
+ #include <drm/drm_ioctl.h>
++#include <drm/drm_syncobj.h>
++#include <drm/gpu_scheduler.h>
++#include <linux/dma-buf.h>
++#include <linux/dma-resv.h>
+ 
+ #include <linux/err.h>
+ #include <linux/export.h>
+@@ -674,6 +679,7 @@
+ 		args->size = sizeof(now);
+ 		break;
+ 	}
++	case DRM_PVR_DEV_QUERY_EXPEJ_PUBLISH_SYNCOBJ:
+ 	case DRM_PVR_DEV_QUERY_TIMESTAMP_BUFFER:
+ 		args->size = 0;
+ 		ret = 0;
+@@ -1298,6 +1304,50 @@
+ 	}
+ 
+ 	return 0;
++}
++
++static int
++pvr_ioctl_publish_syncobj(struct drm_device *drm_dev, void *raw_args,
++			  struct drm_file *file)
++{
++	const struct drm_pvr_ioctl_publish_syncobj_args *args = raw_args;
++	struct drm_sched_fence *sf;
++	struct dma_fence *fence;
++	struct dma_buf *dmabuf;
++	int ret;
++
++	if (args->padding || (args->flags != DMA_BUF_SYNC_READ &&
++			      args->flags != DMA_BUF_SYNC_WRITE))
++		return -EINVAL;
++	dmabuf = dma_buf_get(args->dma_buf_fd);
++	if (IS_ERR(dmabuf))
++		return PTR_ERR(dmabuf);
++	ret = drm_syncobj_find_fence(file, args->syncobj, 0, 0, &fence);
++	if (ret)
++		goto put_buf;
++
++	/* Keep the standard sync-file import for chains and arrays, which
++	 * need to be unwrapped before adding their individual fences.
++	 */
++	sf = to_drm_sched_fence(fence);
++	if (!sf || fence != &sf->finished) {
++		ret = -EOPNOTSUPP;
++		goto put_fence;
++	}
++	ret = dma_resv_lock_interruptible(dmabuf->resv, NULL);
++	if (ret)
++		goto put_fence;
++	ret = dma_resv_reserve_fences(dmabuf->resv, 1);
++	if (!ret)
++		dma_resv_add_fence(dmabuf->resv, fence,
++				   args->flags == DMA_BUF_SYNC_WRITE ?
++				   DMA_RESV_USAGE_WRITE : DMA_RESV_USAGE_READ);
++	dma_resv_unlock(dmabuf->resv);
++put_fence:
++	dma_fence_put(fence);
++put_buf:
++	dma_buf_put(dmabuf);
++	return ret;
+ }
+ 
+ #define DRM_PVR_IOCTL(_name, _func, _flags) \
+@@ -1320,6 +1370,7 @@
+ 	DRM_PVR_IOCTL(CREATE_HWRT_DATASET, create_hwrt_dataset, DRM_RENDER_ALLOW),
+ 	DRM_PVR_IOCTL(DESTROY_HWRT_DATASET, destroy_hwrt_dataset, DRM_RENDER_ALLOW),
+ 	DRM_PVR_IOCTL(SUBMIT_JOBS, submit_jobs, DRM_RENDER_ALLOW),
++	DRM_PVR_IOCTL(PUBLISH_SYNCOBJ, publish_syncobj, DRM_RENDER_ALLOW),
+ };
+ 
+ /* clang-format on */
