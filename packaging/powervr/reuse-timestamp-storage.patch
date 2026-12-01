@@ -1,0 +1,141 @@
+diff --git a/pvr_context.h b/pvr_context.h
+--- a/pvr_context.h
++++ b/pvr_context.h
+@@ -9,6 +9,7 @@
+ #include <linux/compiler_attributes.h>
+ #include <linux/dma-fence.h>
+ #include <linux/kref.h>
++#include <linux/spinlock.h>
+ #include <linux/types.h>
+ #include <linux/xarray.h>
+ #include <uapi/drm/pvr_drm.h>
+@@ -51,6 +52,20 @@
+ 	/** @fw_obj: FW object representing FW-side context data. */
+ 	struct pvr_fw_object *fw_obj;
+ 
++	/**
++	 * @timestamp_lock: Protects the idle timestamp storage below.
++	 */
++	spinlock_t timestamp_lock;
++
++	/**
++	 * @idle_timestamp_obj: Mapped FW storage of a completed timestamp
++	 * job. A new timestamp job takes it and owns it until its release.
++	 */
++	struct pvr_fw_object *idle_timestamp_obj;
++
++	/** @idle_timestamp_map: CPU mapping of @idle_timestamp_obj. */
++	u64 *idle_timestamp_map;
++
+ 	/** @data: Pointer to local copy of FW context data. */
+ 	void *data;
+ 
+diff --git a/pvr_context.c b/pvr_context.c
+--- a/pvr_context.c
++++ b/pvr_context.c
+@@ -348,6 +348,7 @@
+ 	ctx->flags = args->flags;
+ 	ctx->pvr_dev = pvr_dev;
+ 	kref_init(&ctx->ref_count);
++	spin_lock_init(&ctx->timestamp_lock);
+ 
+ 	err = remap_priority(pvr_file, args->priority, &ctx->priority);
+ 	if (err)
+@@ -430,6 +431,8 @@
+ 
+ 	xa_erase(&pvr_dev->ctx_ids, ctx->ctx_id);
+ 	pvr_context_destroy_queues(ctx);
++	if (ctx->idle_timestamp_obj)
++		pvr_fw_object_unmap_and_destroy(ctx->idle_timestamp_obj);
+ 	pvr_fw_object_destroy(ctx->fw_obj);
+ 	kfree(ctx->data);
+ 	pvr_vm_context_put(ctx->vm_ctx);
+diff --git a/pvr_job.c b/pvr_job.c
+--- a/pvr_job.c
++++ b/pvr_job.c
+@@ -19,23 +19,55 @@
+ #include <drm/drm_gem.h>
+ #include <linux/types.h>
+ #include <uapi/drm/pvr_drm.h>
++
++/*
++ * Once the job's done fence has signaled without an error, the firmware has
++ * written the timestamp and does not access its storage again. Any other job
++ * may still be written to later, so its storage must not be reused.
++ * The done fence may not be initialized yet, so only look at its flags.
++ */
++static bool pvr_job_timestamp_reusable(const struct pvr_job *job)
++{
++	return job->timestamp_obj && job->done_fence &&
++	       test_bit(DMA_FENCE_FLAG_SIGNALED_BIT, &job->done_fence->flags) &&
++	       !job->done_fence->error;
++}
++
++static void pvr_job_release_timestamp(struct pvr_job *job, bool reusable)
++{
++	struct pvr_context *ctx = job->ctx;
++
++	if (reusable) {
++		spin_lock(&ctx->timestamp_lock);
++		if (!ctx->idle_timestamp_obj) {
++			ctx->idle_timestamp_obj = job->timestamp_obj;
++			ctx->idle_timestamp_map = job->timestamp;
++			job->timestamp_obj = NULL;
++		}
++		spin_unlock(&ctx->timestamp_lock);
++	}
++
++	if (job->timestamp_obj)
++		pvr_fw_object_unmap_and_destroy(job->timestamp_obj);
++}
+ 
+ static void pvr_job_release(struct kref *kref)
+ {
+ 	struct pvr_job *job = container_of(kref, struct pvr_job, ref_count);
++	bool timestamp_reusable = pvr_job_timestamp_reusable(job);
+ 
+ 	xa_erase(&job->pvr_dev->job_ids, job->id);
+ 	dma_fence_put(job->fragment_submission_order);
+ 
+ 	pvr_hwrt_data_put(job->hwrt);
+-	pvr_context_put(job->ctx);
+ 
+ 	WARN_ON(job->paired_job);
+ 	WARN_ON(job->chained_job);
+ 
+ 	pvr_queue_job_cleanup(job);
+-	if (job->timestamp_obj)
+-		pvr_fw_object_unmap_and_destroy(job->timestamp_obj);
++	if (job->ctx)
++		pvr_job_release_timestamp(job, timestamp_reusable);
++	pvr_context_put(job->ctx);
+ 	if (job->timestamp_dst_map)
+ 		pvr_gem_object_vunmap(job->timestamp_dst);
+ 	if (job->timestamp_dst)
+@@ -346,11 +378,21 @@
+ 		job->timestamp_avail_map = map;
+ 	}
+ 
+-	job->timestamp = pvr_fw_object_create_and_map(job->pvr_dev, sizeof(*job->timestamp),
+-						      PVR_BO_FW_FLAGS_DEVICE_UNCACHED,
+-						      NULL, NULL, &job->timestamp_obj);
+-	if (IS_ERR(job->timestamp))
+-		return PTR_ERR(job->timestamp);
++	spin_lock(&job->ctx->timestamp_lock);
++	job->timestamp_obj = job->ctx->idle_timestamp_obj;
++	job->timestamp = job->ctx->idle_timestamp_map;
++	job->ctx->idle_timestamp_obj = NULL;
++	job->ctx->idle_timestamp_map = NULL;
++	spin_unlock(&job->ctx->timestamp_lock);
++
++	if (!job->timestamp_obj) {
++		job->timestamp = pvr_fw_object_create_and_map(job->pvr_dev,
++							      sizeof(*job->timestamp),
++							      PVR_BO_FW_FLAGS_DEVICE_UNCACHED,
++							      NULL, NULL, &job->timestamp_obj);
++		if (IS_ERR(job->timestamp))
++			return PTR_ERR(job->timestamp);
++	}
+ 	WRITE_ONCE(*job->timestamp, 0);
+ 	job->fw_ccb_cmd_type = ROGUE_FWIF_CCB_CMD_TYPE_NULL;
+ 	return 0;
