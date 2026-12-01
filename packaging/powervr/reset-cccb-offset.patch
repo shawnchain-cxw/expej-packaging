@@ -1,0 +1,18 @@
+diff --git a/pvr_cccb.c b/pvr_cccb.c
+index 0a4fc84..ee25919 100644
+--- a/pvr_cccb.c
++++ b/pvr_cccb.c
+@@ -25,6 +25,13 @@ cccb_ctrl_init(void *cpu_ptr, void *priv)
+ 	struct rogue_fwif_cccb_ctl *ctrl = cpu_ptr;
+ 	struct pvr_cccb *pvr_cccb = priv;
+ 
++	/*
++	 * A hard reset clears the CCCB and runs this again. The host offset has
++	 * to follow, or the next job of an idle context is written after a hole
++	 * that the firmware would read as commands.
++	 */
++	pvr_cccb->write_offset = 0;
++
+ 	WRITE_ONCE(ctrl->write_offset, 0);
+ 	WRITE_ONCE(ctrl->read_offset, 0);
+ 	WRITE_ONCE(ctrl->dep_offset, 0);
