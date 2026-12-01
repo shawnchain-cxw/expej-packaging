@@ -1,0 +1,31 @@
+diff --git a/pvr_fw.c b/pvr_fw.c
+index b583453..24f731a 100644
+--- a/pvr_fw.c
++++ b/pvr_fw.c
+@@ -9,6 +9,7 @@
+ #include "pvr_fw_startstop.h"
+ #include "pvr_fw_trace.h"
+ #include "pvr_gem.h"
++#include "pvr_mmu.h"
+ #include "pvr_power.h"
+ #include "pvr_rogue_fwif_dev_info.h"
+ #include "pvr_rogue_heap_config.h"
+@@ -1163,6 +1164,18 @@ pvr_fw_structure_cleanup(struct pvr_device *pvr_dev, u32 type, struct pvr_fw_obj
+ 
+ 	struct rogue_fwif_cleanup_request *cleanup_req = &cmd.cmd_data.cleanup_data;
+ 
++	/*
++	 * Mapping a firmware object only requests an MMU flush, and the next
++	 * job submission runs it. An object that no job has used, such as a
++	 * context destroyed right after its creation, may not be flushed yet.
++	 * The firmware processor could then use an old TLB entry when it reads
++	 * the object. Do this before taking reset_sem: a failed flush resets
++	 * the GPU.
++	 */
++	err = pvr_mmu_flush_exec(pvr_dev, true);
++	if (err)
++		return err;
++
+ 	down_read(&pvr_dev->reset_sem);
+ 
+ 	if (!drm_dev_enter(from_pvr_device(pvr_dev), &idx)) {
