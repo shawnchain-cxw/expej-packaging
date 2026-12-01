@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 release="$kernel-aw2511"
 recipe=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 package="expej-powervr-$release"
-version="$kernel+expej0106-1"
+version="$kernel+expej0113-1"
 root="$work/package"
 
 download() {
@@ -66,7 +66,8 @@ done
 for name in module-metadata firmware-statistics core-count serialized-submission \
             benchmark-scheduling clock-parent fragment-submission-order a733-boot-clock device-query-debug combined-queue-accounting \
             paired-geometry-fences hwrt-cleanup-accounting context-reset-log context-idle-teardown normal-queue-threads \
-            ordered-geometry-deps publish-reservation-fence; do
+            ordered-geometry-deps publish-reservation-fence \
+            upstream-soft-reset-deadlock upstream-suspend-irq-sync upstream-mars-power-off; do
     (cd "$source_dir" && git apply "$recipe/powervr/$name.patch")
 done
 
@@ -106,7 +107,7 @@ EOF
 done
 
 {
-    printf 'Packaging commit: %s\nModule build: 0106\nTarget release: %s\n' "$commit" "$release"
+    printf 'Packaging commit: %s\nModule build: 0113\nTarget release: %s\n' "$commit" "$release"
     printf 'Headers SHA-256: %s\nBase backport commit: %s\n' "$headers_digest" "$revision"
     readelf -n "$module" | grep 'Build ID:'
     modinfo "$module" | grep -Ev '^(filename|parm):'
