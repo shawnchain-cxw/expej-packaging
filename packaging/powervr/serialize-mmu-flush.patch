@@ -1,0 +1,73 @@
+diff --git a/pvr_device.h b/pvr_device.h
+index ee90ac7..2021b30 100644
+--- a/pvr_device.h
++++ b/pvr_device.h
+@@ -188,6 +188,13 @@ struct pvr_device {
+ 	 */
+ 	atomic_t mmu_flush_cache_flags;
+ 
++	/**
++	 * @mmu_flush_lock: Held from taking @mmu_flush_cache_flags until that
++	 * flush is done. Once another thread gets the lock and finds no flags,
++	 * every earlier flush has finished.
++	 */
++	struct mutex mmu_flush_lock;
++
+ 	/**
+ 	 * @ctx_ids: Array of contexts belonging to this device. Array members
+ 	 *           are of type "struct pvr_context *".
+diff --git a/pvr_drv.c b/pvr_drv.c
+index 9468d0b..5d397f5 100644
+--- a/pvr_drv.c
++++ b/pvr_drv.c
+@@ -1510,6 +1510,7 @@ pvr_probe(struct platform_device *plat_dev)
+ 		return err;
+ 
+ 	init_rwsem(&pvr_dev->reset_sem);
++	mutex_init(&pvr_dev->mmu_flush_lock);
+ 
+ 	pvr_context_device_init(pvr_dev);
+ 
+diff --git a/pvr_mmu.c b/pvr_mmu.c
+index 88b00ed..0bd27e1 100644
+--- a/pvr_mmu.c
++++ b/pvr_mmu.c
+@@ -138,11 +138,21 @@ int pvr_mmu_flush_exec(struct pvr_device *pvr_dev, bool wait)
+ 	if (!pvr_dev->fw_dev.booted)
+ 		goto err_drm_dev_exit;
+ 
++	/*
++	 * Without the lock, a thread that finds no flags could return before
++	 * another thread has sent the flush it needs. It could then send a
++	 * command that uses a new mapping, or free memory that the firmware
++	 * still has in a TLB entry.
++	 */
++	mutex_lock(&pvr_dev->mmu_flush_lock);
++
+ 	cmd_mmu_cache_data->cache_flags =
+ 		atomic_xchg(&pvr_dev->mmu_flush_cache_flags, 0);
+ 
+-	if (!cmd_mmu_cache_data->cache_flags)
++	if (!cmd_mmu_cache_data->cache_flags) {
++		mutex_unlock(&pvr_dev->mmu_flush_lock);
+ 		goto err_drm_dev_exit;
++	}
+ 
+ 	cmd_mmu_cache.cmd_type = ROGUE_FWIF_KCCB_CMD_MMUCACHE;
+ 
+@@ -151,10 +161,12 @@ int pvr_mmu_flush_exec(struct pvr_device *pvr_dev, bool wait)
+ 	cmd_mmu_cache_data->mmu_cache_sync_update_value = 0;
+ 
+ 	err = pvr_kccb_send_cmd(pvr_dev, &cmd_mmu_cache, &slot);
+-	if (err)
+-		goto err_reset_and_retry;
++	if (!err)
++		err = pvr_kccb_wait_for_completion(pvr_dev, slot, HZ, NULL);
++
++	/* A reset may free firmware objects, which needs the lock. */
++	mutex_unlock(&pvr_dev->mmu_flush_lock);
+ 
+-	err = pvr_kccb_wait_for_completion(pvr_dev, slot, HZ, NULL);
+ 	if (err)
+ 		goto err_reset_and_retry;
+ 
