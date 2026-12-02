@@ -4,6 +4,8 @@
 
 [简体中文](README.zh-CN.md)
 
+Expej is pronounced like "X-page". It is an open-source GPU driver for the A733 (PowerVR BXM-4-64), built on Mesa, with a PowerVR kernel module.
+
 ## Install on A733
 
 The packages require a Debian 13-compatible ARM64 system, the A733 GPU firmware, and a kernel with a matching module package. This release includes modules for `6.6.98-5-aw2511` and `6.6.98-6-aw2511`.
@@ -47,3 +49,7 @@ sudo apt remove "expej-powervr-$(uname -r)" expej-vulkan expej-opengl && sudo re
 ## Building a release
 
 Run the [A733 ARM64 release workflow](https://github.com/shawnchain-cxw/expej-packaging/actions/workflows/a733-release.yml) on `main` with one full `expej-mesa` commit SHA. The workflow uses `EXPEJ_MESA_DEPLOY_KEY` for read-only access to Mesa. It builds both userspace drivers and the two modules in parallel, and verifies all four packages. With `publish` on, it also publishes one ZIP to Releases; with it off, the default, the packages are only kept as workflow artifacts for one day. The run and attempt numbers keep multiple builds from the same date distinct. Packaging revisions follow the Debian version suffix, and driver build identifiers follow the source.
+
+## License
+
+The scripts and documentation in this repository are licensed under the MIT license, see [LICENSE](LICENSE). The kernel driver patches in `packaging/powervr/` are licensed under GPL-2.0-only OR MIT, like the Linux PowerVR driver files they change. The Mesa source of the userspace drivers is licensed under the MIT license.

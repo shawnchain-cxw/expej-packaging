@@ -4,6 +4,8 @@
 
 [English](README.md)
 
+Expej 读作 “X-page”。它是基于 Mesa 的 A733（PowerVR BXM-4-64）开源 GPU 驱动，并附带 PowerVR 内核模块。
+
 ## 在 A733 上安装
 
 软件包要求兼容 Debian 13 的 ARM64 系统、A733 GPU 固件，以及匹配的软件包内核版本。当前发行包包含 `6.6.98-5-aw2511` 和 `6.6.98-6-aw2511` 的模块。
@@ -47,3 +49,7 @@ sudo apt remove "expej-powervr-$(uname -r)" expej-vulkan expej-opengl && sudo re
 ## 构建发行包
 
 在 `main` 上手动运行 [A733 ARM64 release 工作流](https://github.com/shawnchain-cxw/expej-packaging/actions/workflows/a733-release.yml)，指定一个完整的 `expej-mesa` 提交 SHA。工作流通过 `EXPEJ_MESA_DEPLOY_KEY` 只读访问 Mesa 仓库，并行构建两个用户态驱动和两个内核模块，并校验四个软件包。勾选 `publish` 时再将一个 ZIP 发布到 Releases；默认不勾选，软件包只作为工作流产物保留一天。文件名中的运行编号和重试次数用于区分同日构建。Debian 版本号的后缀记录打包修订号，驱动流水号按源码确定。
+
+## 许可证
+
+本仓库的脚本和文档采用 MIT 许可证，见 [LICENSE](LICENSE)。`packaging/powervr/` 中的内核驱动补丁与其修改的 Linux PowerVR 驱动文件相同，采用 GPL-2.0-only OR MIT。用户态驱动的 Mesa 源码采用 MIT 许可证。
