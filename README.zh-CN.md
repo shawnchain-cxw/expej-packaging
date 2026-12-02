@@ -48,7 +48,7 @@ sudo apt remove "expej-powervr-$(uname -r)" expej-vulkan expej-opengl && sudo re
 
 ## 构建发行包
 
-在 `main` 上手动运行 [A733 ARM64 release 工作流](https://github.com/shawnchain-cxw/expej-packaging/actions/workflows/a733-release.yml)，指定一个完整的 `expej-mesa` 提交 SHA。工作流通过 `EXPEJ_MESA_DEPLOY_KEY` 只读访问 Mesa 仓库，并行构建两个用户态驱动和两个内核模块，并校验四个软件包。勾选 `publish` 时再将一个 ZIP 发布到 Releases；默认不勾选，软件包只作为工作流产物保留一天。文件名中的运行编号和重试次数用于区分同日构建。Debian 版本号的后缀记录打包修订号，驱动流水号按源码确定。
+在 `main` 上手动运行 [A733 ARM64 release 工作流](https://github.com/shawnchain-cxw/expej-packaging/actions/workflows/a733-release.yml)，指定一个完整的 `expej-mesa` 提交 SHA。工作流从公开的 [expej-mesa](https://github.com/shawnchain-cxw/expej-mesa) 仓库检出该提交，并行构建两个用户态驱动和两个内核模块，并校验四个软件包。勾选 `publish` 时再将一个 ZIP 发布到 Releases；默认不勾选，软件包只作为工作流产物保留一天。文件名中的运行编号和重试次数用于区分同日构建。Debian 版本号的后缀记录打包修订号，驱动流水号按源码确定。
 
 ## 许可证
 

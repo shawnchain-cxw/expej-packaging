@@ -91,7 +91,6 @@ jobs:
         with:
           repository: shawnchain-cxw/expej-mesa
           ref: ${{ inputs.mesa_commit }}
-          ssh-key: ${{ secrets.EXPEJ_MESA_DEPLOY_KEY }}
           path: mesa-source
           persist-credentials: false
       - name: Compile and package the userspace driver
