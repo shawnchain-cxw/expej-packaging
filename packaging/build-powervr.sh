@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 release="$kernel-aw2511"
 recipe=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 package="expej-powervr-$release"
-version="$kernel+expej0128-1"
+version="$kernel+expej0129-1"
 root="$work/package"
 
 download() {
@@ -67,7 +67,8 @@ for name in module-metadata firmware-statistics core-count serialized-submission
             timestamp-buffer clock-parent fragment-submission-order a733-boot-clock device-query-debug combined-queue-accounting \
             paired-geometry-fences hwrt-cleanup-accounting context-reset-log context-idle-teardown normal-queue-threads \
             ordered-geometry-deps publish-reservation-fence \
-            upstream-soft-reset-deadlock upstream-suspend-irq-sync upstream-mars-power-off serialize-timeout-reset reset-cccb-offset flush-before-cleanup serialize-mmu-flush reuse-timestamp-storage; do
+            upstream-soft-reset-deadlock upstream-suspend-irq-sync upstream-mars-power-off serialize-timeout-reset reset-cccb-offset flush-before-cleanup serialize-mmu-flush reuse-timestamp-storage \
+            remove-debug-messages; do
     (cd "$source_dir" && git apply "$recipe/powervr/$name.patch")
 done
 
@@ -79,7 +80,9 @@ modinfo -F firmware "$module" | grep -Fx 'powervr/rogue_36.56.104.183_v1.fw'
 install -Dm644 "$module" "$root/lib/modules/$release/updates/expej/powervr.ko"
 install -d "$root/DEBIAN" "$root/usr/share/doc/$package"
 cat > "$root/usr/share/doc/$package/copyright" <<EOF
-Source: $project/kernel/powervr-backport
+Source: $project/open-driver-perf/backup-2026-10-10/kernel-powervr-src.tgz
+ with the patches in $project/kernel/powervr-backport
+ and the Expej patches in packaging/powervr of the packaging repository.
 Copyright and author notices are retained in the source files.
 License: GPL-2.0-only
  See /usr/share/common-licenses/GPL-2.
@@ -107,7 +110,7 @@ EOF
 done
 
 {
-    printf 'Packaging commit: %s\nModule build: 0128\nTarget release: %s\n' "$commit" "$release"
+    printf 'Packaging commit: %s\nModule build: 0129\nTarget release: %s\n' "$commit" "$release"
     printf 'Headers SHA-256: %s\nBase backport commit: %s\n' "$headers_digest" "$revision"
     readelf -n "$module" | grep 'Build ID:'
     modinfo "$module" | grep -Ev '^(filename|parm):'

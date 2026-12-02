@@ -1,0 +1,181 @@
+Subject: drm/imagination: remove bring-up debug messages
+
+The base source printed "PVRDBG" messages for device open and close,
+context, free list, HWRT dataset and VM context ioctls, GPU info queries
+and runtime suspend and resume. Most were at info level, so every client
+and every power transition wrote to the kernel log. Remove them; errors
+are still reported by the existing paths.
+
+diff --git a/pvr_drv.c b/pvr_drv.c
+index 5d397f5..799401f 100644
+--- a/pvr_drv.c
++++ b/pvr_drv.c
+@@ -79,7 +79,6 @@ static int
+ pvr_ioctl_create_bo(struct drm_device *drm_dev, void *raw_args,
+ 		    struct drm_file *file)
+ {
+-	pr_debug("PVRDBG: ioctl create_bo\n");
+ 	struct drm_pvr_ioctl_create_bo_args *args = raw_args;
+ 	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+@@ -172,7 +171,6 @@ static int
+ pvr_ioctl_get_bo_mmap_offset(struct drm_device *drm_dev, void *raw_args,
+ 			     struct drm_file *file)
+ {
+-	pr_debug("PVRDBG: ioctl get_bo_mmap_offset\n");
+ 	struct drm_pvr_ioctl_get_bo_mmap_offset_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_gem_object *pvr_obj;
+@@ -371,12 +369,10 @@ pvr_dev_query_gpu_info_get(struct pvr_device *pvr_dev,
+ 		return 0;
+ 	}
+ 
+-	pr_info("PVRDBG: dev_query gpu_info enter\n");
+ 	gpu_info.gpu_id =
+ 		pvr_gpu_id_to_packed_bvnc(&pvr_dev->gpu_id);
+ 	gpu_info.num_phantoms = rogue_get_num_phantoms(pvr_dev);
+ 	gpu_info.num_cores = pvr_dev->gpu_core_count;
+-	pr_info("PVRDBG: dev_query gpu_info phantoms=%u\n", gpu_info.num_phantoms);
+ 
+ 	err = PVR_UOBJ_SET(args->pointer, args->size, gpu_info);
+ 	if (err < 0)
+@@ -639,7 +635,6 @@ pvr_ioctl_dev_query(struct drm_device *drm_dev, void *raw_args,
+ 	int idx;
+ 	int ret = -EINVAL;
+ 
+-	pr_debug("PVRDBG: ioctl dev_query type=%u\n", args->type);
+ 	if (!drm_dev_enter(drm_dev, &idx))
+ 		return -EIO;
+ 
+@@ -710,7 +705,6 @@ static int
+ pvr_ioctl_create_context(struct drm_device *drm_dev, void *raw_args,
+ 			 struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl create_context\n");
+ 	struct drm_pvr_ioctl_create_context_args *args = raw_args;
+ 	struct pvr_file *pvr_file = file->driver_priv;
+ 	int idx;
+@@ -743,7 +737,6 @@ static int
+ pvr_ioctl_destroy_context(struct drm_device *drm_dev, void *raw_args,
+ 			  struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl destroy_context\n");
+ 	struct drm_pvr_ioctl_destroy_context_args *args = raw_args;
+ 	struct pvr_file *pvr_file = file->driver_priv;
+ 
+@@ -770,7 +763,6 @@ static int
+ pvr_ioctl_create_free_list(struct drm_device *drm_dev, void *raw_args,
+ 			   struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl create_free_list\n");
+ 	struct drm_pvr_ioctl_create_free_list_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_free_list *free_list;
+@@ -825,7 +817,6 @@ static int
+ pvr_ioctl_destroy_free_list(struct drm_device *drm_dev, void *raw_args,
+ 			    struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl destroy_free_list\n");
+ 	struct drm_pvr_ioctl_destroy_free_list_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_free_list *free_list;
+@@ -858,7 +849,6 @@ static int
+ pvr_ioctl_create_hwrt_dataset(struct drm_device *drm_dev, void *raw_args,
+ 			      struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl create_hwrt_dataset\n");
+ 	struct drm_pvr_ioctl_create_hwrt_dataset_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_hwrt_dataset *hwrt;
+@@ -913,7 +903,6 @@ static int
+ pvr_ioctl_destroy_hwrt_dataset(struct drm_device *drm_dev, void *raw_args,
+ 			       struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl destroy_hwrt_dataset\n");
+ 	struct drm_pvr_ioctl_destroy_hwrt_dataset_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_hwrt_dataset *hwrt;
+@@ -946,7 +935,6 @@ static int
+ pvr_ioctl_create_vm_context(struct drm_device *drm_dev, void *raw_args,
+ 			    struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl create_vm_context\n");
+ 	struct drm_pvr_ioctl_create_vm_context_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_vm_context *vm_ctx;
+@@ -1006,7 +994,6 @@ static int
+ pvr_ioctl_destroy_vm_context(struct drm_device *drm_dev, void *raw_args,
+ 			     struct drm_file *file)
+ {
+-	pr_info("PVRDBG: ioctl destroy_vm_context\n");
+ 	struct drm_pvr_ioctl_destroy_vm_context_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_vm_context *vm_ctx;
+@@ -1049,7 +1036,6 @@ static int
+ pvr_ioctl_vm_map(struct drm_device *drm_dev, void *raw_args,
+ 		 struct drm_file *file)
+ {
+-	pr_debug("PVRDBG: ioctl vm_map\n");
+ 	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+ 	struct drm_pvr_ioctl_vm_map_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+@@ -1145,7 +1131,6 @@ static int
+ pvr_ioctl_vm_unmap(struct drm_device *drm_dev, void *raw_args,
+ 		   struct drm_file *file)
+ {
+-	pr_debug("PVRDBG: ioctl vm_unmap\n");
+ 	struct drm_pvr_ioctl_vm_unmap_args *args = raw_args;
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 	struct pvr_vm_context *vm_ctx;
+@@ -1183,7 +1168,6 @@ static int
+ pvr_ioctl_submit_jobs(struct drm_device *drm_dev, void *raw_args,
+ 		      struct drm_file *file)
+ {
+-	pr_debug("PVRDBG: ioctl submit_jobs\n");
+ 	struct drm_pvr_ioctl_submit_jobs_args *args = raw_args;
+ 	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+@@ -1394,7 +1378,6 @@ static const struct drm_ioctl_desc pvr_drm_driver_ioctls[] = {
+ static int
+ pvr_drm_driver_open(struct drm_device *drm_dev, struct drm_file *file)
+ {
+-	pr_info("PVRDBG: open\n");
+ 	struct pvr_device *pvr_dev = to_pvr_device(drm_dev);
+ 	struct pvr_file *pvr_file;
+ 
+@@ -1444,7 +1427,6 @@ static void
+ pvr_drm_driver_postclose(__always_unused struct drm_device *drm_dev,
+ 			 struct drm_file *file)
+ {
+-	pr_info("PVRDBG: postclose\n");
+ 	struct pvr_file *pvr_file = to_pvr_file(file);
+ 
+ 	/* Kill remaining contexts. */
+diff --git a/pvr_power.c b/pvr_power.c
+index 41212f4..54a03a2 100644
+--- a/pvr_power.c
++++ b/pvr_power.c
+@@ -433,7 +433,6 @@ pvr_power_device_suspend(struct device *dev)
+ 	int err = 0;
+ 	int idx;
+ 
+-	pr_info("PVRDBG: suspend enter (booted=%d)\n", pvr_dev->fw_dev.booted);
+ 	if (!drm_dev_enter(drm_dev, &idx))
+ 		return -EIO;
+ 
+@@ -465,7 +464,6 @@ pvr_power_device_resume(struct device *dev)
+ 	int idx;
+ 	int err;
+ 
+-	pr_info("PVRDBG: resume enter\n");
+ 	if (!drm_dev_enter(drm_dev, &idx))
+ 		return -EIO;
+ 
+@@ -474,7 +472,6 @@ pvr_power_device_resume(struct device *dev)
+ 		goto err_drm_dev_exit;
+ 
+ 	err = clk_prepare_enable(pvr_dev->core_clk);
+-	pr_info("PVRDBG: resume clk_prepare_enable -> %d\n", err);
+ 	if (err)
+ 		goto err_parent_clk_disable;
+ 
