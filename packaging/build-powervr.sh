@@ -19,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 release="$kernel-aw2511"
 recipe=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 package="expej-powervr-$release"
-version="$kernel+expej0126-1"
+version="$kernel+expej0128-1"
 root="$work/package"
 
 download() {
@@ -107,7 +107,7 @@ EOF
 done
 
 {
-    printf 'Packaging commit: %s\nModule build: 0126\nTarget release: %s\n' "$commit" "$release"
+    printf 'Packaging commit: %s\nModule build: 0128\nTarget release: %s\n' "$commit" "$release"
     printf 'Headers SHA-256: %s\nBase backport commit: %s\n' "$headers_digest" "$revision"
     readelf -n "$module" | grep 'Build ID:'
     modinfo "$module" | grep -Ev '^(filename|parm):'

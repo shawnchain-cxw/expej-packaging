@@ -1,13 +1,15 @@
-Subject: [DIAGNOSTIC] drm/imagination: Hold the Cubie A7A GPU PLL during active periods
+Subject: [DIAGNOSTIC] drm/imagination: Hold the A733 GPU PLL during active periods
 
 The A733 GPU node names the dedicated GPU PLL "clk_parent" even when its
 core mux selects a peripheral PLL. Take one reference to this clock before
 enabling the core in resume. Match that reference on suspend and unwind.
 A rebind which inherits an already active device acquires the reference at
-probe before the first register access.
+probe before the first register access. A GPU node without "clk_parent"
+keeps the clock it inherited.
 
 Target: powervr-eval-source 37c3dc14 plus 0008 (baseline e71a37c3).
 
+diff --git a/pvr_device.c b/pvr_device.c
 --- a/pvr_device.c
 +++ b/pvr_device.c
 @@ -128,7 +128,7 @@
@@ -19,40 +21,42 @@ Target: powervr-eval-source 37c3dc14 plus 0008 (baseline e71a37c3).
  }
  
  static int pvr_device_reset_init(struct pvr_device *pvr_dev)
-@@ -650,6 +650,11 @@
- 	err = pm_runtime_resume_and_get(dev);
+@@ -660,6 +660,11 @@
  	if (err)
  		return err;
-+
+ 
 +	/* Rebinding can inherit an active device without a resume callback. */
 +	err = pvr_power_hold_a733_parent(pvr_dev);
 +	if (err)
 +		goto err_pm_runtime_put;
- 
++
  	/* Map the control registers into memory. */
  	err = pvr_device_reg_init(pvr_dev);
-
+ 	if (err)
+diff --git a/pvr_device.h b/pvr_device.h
 --- a/pvr_device.h
 +++ b/pvr_device.h
-@@ -320,6 +320,11 @@
+@@ -323,6 +323,11 @@
  
  	/** @has_safety_events: Whether this device can raise safety events. */
  	bool has_safety_events;
 +
-+	/** @a733_parent_clk: Independent PLL specified by the Cubie A7A GPU node. */
++	/** @a733_parent_clk: Independent PLL specified by the A733 GPU node. */
 +	struct clk *a733_parent_clk;
 +	/** @a733_parent_held: Active driver-owned reference to that PLL. */
 +	bool a733_parent_held;
  };
  
  /**
-
+diff --git a/pvr_power.c b/pvr_power.c
 --- a/pvr_power.c
 +++ b/pvr_power.c
-@@ -234,6 +234,49 @@
- 	return 0;
- }
+@@ -232,6 +232,52 @@
+ 	INIT_DELAYED_WORK(&pvr_dev->watchdog.work, pvr_watchdog_worker);
  
+ 	return 0;
++}
++
 +/* Runtime PM serializes the callbacks. Probe's additional call runs under
 + * a runtime reference before the DRM device is published.
 + */
@@ -84,22 +88,23 @@ Target: powervr-eval-source 37c3dc14 plus 0008 (baseline e71a37c3).
 +	struct device *dev = from_pvr_device(pvr_dev)->dev;
 +	struct clk *clk;
 +
-+	if (!of_device_is_compatible(dev->of_node, "img,gpu") ||
-+	    !of_machine_is_compatible("radxa,cubie-a7a"))
++	if (!of_device_is_compatible(dev->of_node, "img,gpu"))
 +		return 0;
 +
-+	clk = devm_clk_get(dev, "clk_parent");
++	clk = devm_clk_get_optional(dev, "clk_parent");
 +	if (IS_ERR(clk))
 +		return dev_err_probe(dev, PTR_ERR(clk), "failed to get GPU clk_parent\n");
++	if (!clk) {
++		dev_info(dev, "no GPU clk_parent, keeping the inherited GPU clock\n");
++		return 0;
++	}
 +
 +	pvr_dev->a733_parent_clk = clk;
 +	return devm_add_action_or_reset(dev, pvr_power_drop_a733_parent, pvr_dev);
-+}
-+
+ }
+ 
  int
- pvr_power_device_suspend(struct device *dev)
- {
-@@ -256,6 +299,7 @@
+@@ -256,6 +302,7 @@
  	clk_disable_unprepare(pvr_dev->mem_clk);
  	clk_disable_unprepare(pvr_dev->sys_clk);
  	clk_disable_unprepare(pvr_dev->core_clk);
@@ -107,7 +112,7 @@ Target: powervr-eval-source 37c3dc14 plus 0008 (baseline e71a37c3).
  
  	err = reset_control_assert(pvr_dev->reset);
  
-@@ -278,10 +322,14 @@
+@@ -278,10 +325,14 @@
  	if (!drm_dev_enter(drm_dev, &idx))
  		return -EIO;
  
@@ -123,26 +128,26 @@ Target: powervr-eval-source 37c3dc14 plus 0008 (baseline e71a37c3).
  
  	err = clk_prepare_enable(pvr_dev->sys_clk);
  	if (err)
-@@ -326,6 +374,9 @@
- 
+@@ -327,6 +378,9 @@
  err_core_clk_disable:
  	clk_disable_unprepare(pvr_dev->core_clk);
-+
+ 
 +err_parent_clk_disable:
 +	pvr_power_drop_a733_parent(pvr_dev);
- 
++
  err_drm_dev_exit:
  	drm_dev_exit(idx);
-
+ 
+diff --git a/pvr_power.h b/pvr_power.h
 --- a/pvr_power.h
 +++ b/pvr_power.h
-@@ -15,6 +15,9 @@
- void pvr_device_lost(struct pvr_device *pvr_dev);
+@@ -16,6 +16,9 @@
  
  bool pvr_power_is_idle(struct pvr_device *pvr_dev);
-+
+ 
 +int pvr_power_init_a733_parent(struct pvr_device *pvr_dev);
 +int pvr_power_hold_a733_parent(struct pvr_device *pvr_dev);
- 
++
  int pvr_power_device_suspend(struct device *dev);
  int pvr_power_device_resume(struct device *dev);
+ int pvr_power_device_idle(struct device *dev);

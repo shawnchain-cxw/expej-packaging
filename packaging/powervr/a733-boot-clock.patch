@@ -1,9 +1,11 @@
-Subject: drm/imagination: apply the A733 board GPU operating point at probe
+Subject: drm/imagination: apply the A733 GPU operating point at probe
 
 Configure the dedicated PLL and GPU core before firmware startup. Select
-the GPU OPP voltage with the board VF mapping and restore the inherited
-settings on probe failure or device removal.
+the GPU OPP voltage with the VF mapping of the chip and restore the inherited
+settings on probe failure or device removal. Without a 1008 MHz voltage
+for this chip, keep the inherited clock.
 
+diff --git a/Makefile b/Makefile
 --- a/Makefile
 +++ b/Makefile
 @@ -10,3 +10,5 @@
@@ -12,6 +14,7 @@ settings on probe failure or device removal.
  ccflags-y += -I$(src)/include -include $(src)/pvr_compat.h
 +
 +CFLAGS_pvr_power.o += -I$(srctree)/bsp/include
+diff --git a/pvr_power.c b/pvr_power.c
 --- a/pvr_power.c
 +++ b/pvr_power.c
 @@ -12,13 +12,16 @@
@@ -31,10 +34,13 @@ settings on probe failure or device removal.
  #include <linux/timer.h>
  #include <linux/types.h>
  #include <linux/workqueue.h>
-@@ -260,10 +263,141 @@
- 	}
- }
- 
+@@ -257,13 +260,146 @@
+ 	if (pvr_dev->a733_parent_held) {
+ 		clk_disable_unprepare(pvr_dev->a733_parent_clk);
+ 		pvr_dev->a733_parent_held = false;
++	}
++}
++
 +#define A733_DEFAULT_GPU_HZ 1008000000UL
 +
 +/* The IMG GPU binding uses the high byte of SID word 0x4c as a key
@@ -72,11 +78,11 @@ settings on probe failure or device removal.
 +		err = of_property_read_u32(opp, prop, uv);
 +		of_node_put(opp);
 +		break;
-+	}
+ 	}
 +	of_node_put(table);
 +	return err;
-+}
-+
+ }
+ 
 +struct a733_boot_clock {
 +	struct device *dev;
 +	struct clk *core, *pll, *old_parent;
@@ -114,8 +120,10 @@ settings on probe failure or device removal.
 +	int err, actual_uv;
 +
 +	err = a733_gpu_voltage(dev, &uv, prop, sizeof(prop));
-+	if (err || !uv || uv > INT_MAX)
-+		return dev_err_probe(dev, err ?: -EINVAL, "missing 1008 MHz GPU voltage\n");
++	if (err || !uv || uv > INT_MAX) {
++		dev_warn(dev, "no 1008 MHz GPU voltage, keeping the inherited GPU clock\n");
++		return 0;
++	}
 +
 +	c = devm_kzalloc(dev, sizeof(*c), GFP_KERNEL);
 +	if (!c)
@@ -171,10 +179,10 @@ settings on probe failure or device removal.
  	struct clk *clk;
 +	int err;
  
- 	if (!of_device_is_compatible(dev->of_node, "img,gpu") ||
- 	    !of_machine_is_compatible("radxa,cubie-a7a"))
-@@ -274,7 +408,10 @@
- 		return dev_err_probe(dev, PTR_ERR(clk), "failed to get GPU clk_parent\n");
+ 	if (!of_device_is_compatible(dev->of_node, "img,gpu"))
+ 		return 0;
+@@ -277,7 +413,10 @@
+ 	}
  
  	pvr_dev->a733_parent_clk = clk;
 -	return devm_add_action_or_reset(dev, pvr_power_drop_a733_parent, pvr_dev);
