@@ -64,7 +64,7 @@ for prefix in 0001 0002 0003 0004 0005 0006 0007; do
     (cd "$source_dir" && git apply "$work/$file")
 done
 for name in module-metadata firmware-statistics core-count serialized-submission \
-            benchmark-scheduling clock-parent fragment-submission-order a733-boot-clock device-query-debug combined-queue-accounting \
+            timestamp-buffer clock-parent fragment-submission-order a733-boot-clock device-query-debug combined-queue-accounting \
             paired-geometry-fences hwrt-cleanup-accounting context-reset-log context-idle-teardown normal-queue-threads \
             ordered-geometry-deps publish-reservation-fence \
             upstream-soft-reset-deadlock upstream-suspend-irq-sync upstream-mars-power-off serialize-timeout-reset reset-cccb-offset flush-before-cleanup serialize-mmu-flush reuse-timestamp-storage; do

@@ -1,4 +1,4 @@
-Subject: [DIAGNOSTIC] drm/imagination: Hold the A733 GPU PLL during active periods
+Subject: drm/imagination: Hold the A733 GPU PLL during active periods
 
 The A733 GPU node names the dedicated GPU PLL "clk_parent" even when its
 core mux selects a peripheral PLL. Take one reference to this clock before
@@ -6,8 +6,6 @@ enabling the core in resume. Match that reference on suspend and unwind.
 A rebind which inherits an already active device acquires the reference at
 probe before the first register access. A GPU node without "clk_parent"
 keeps the clock it inherited.
-
-Target: powervr-eval-source 37c3dc14 plus 0008 (baseline e71a37c3).
 
 diff --git a/pvr_device.c b/pvr_device.c
 --- a/pvr_device.c

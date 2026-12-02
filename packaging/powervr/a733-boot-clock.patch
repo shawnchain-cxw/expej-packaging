@@ -3,7 +3,8 @@ Subject: drm/imagination: apply the A733 GPU operating point at probe
 Configure the dedicated PLL and GPU core before firmware startup. Select
 the GPU OPP voltage with the VF mapping of the chip and restore the inherited
 settings on probe failure or device removal. Without a 1008 MHz voltage
-for this chip, keep the inherited clock.
+for this chip, keep the inherited clock. The module keeps the GPU at this
+operating point and does not scale its frequency.
 
 diff --git a/Makefile b/Makefile
 --- a/Makefile
