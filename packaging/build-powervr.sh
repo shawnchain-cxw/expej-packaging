@@ -51,13 +51,13 @@ tar -xzf "$work/source.tgz" -C "$source_dir" --strip-components=1 \
     --exclude='*.mod.c' --exclude=Module.symvers --exclude=modules.order
 for prefix in 0001 0002 0003 0004 0005 0006 0007; do
     case "$prefix" in
-        0001) name=pvr_fw-add-os_config_flags-test-knob-for-the-firmwar digest=9592b17eb9d98260eee829a1e5d65ff942014d005243ee5cdd8e857ea2866e94 ;;
-        0002) name=pvr_queue-check-paired-and-chained-fragment-commands digest=f3159de3005df0c175c721a62dfb9e69395f468c8f0947e512b057d76a0e7e2b ;;
-        0003) name=drm-imagination-acquire-vm_ctx-lock-before-mapping-m digest=e39f5cbf62f3d04867478c434d90b1ff35b52e744e7a78d188119c16d70a0b63 ;;
-        0004) name=drm-imagination-Propagate-map-failures-correctly-fro digest=fafd546b3d8c80823a6a274f9ea7b75cbfb67e585f5687e5aea99410acd23334 ;;
-        0005) name=drm-imagination-Fix-page-count-for-page-table-for-ma digest=a4d0c3563aae0f86a954b0ea4c946201679b64f4c76b3612c13ac8144c30606a ;;
-        0006) name=drm-imagination-Size-page-table-preallocation-by-dev digest=a7e23fcfd3815e94d99ad66cd73caee070e06e85f7f19936c36c8f32ecd45cd3 ;;
-        0007) name=drm-imagination-Fix-reference-and-vm_bo-handling-in- digest=b623c4674c5c04f4916a4b0512824f0efee8113feea914907a5d1408901759e4 ;;
+        0001) name=pvr_fw-add-os_config_flags-test-knob-for-the-firmwar digest=42cb5de603b676495e41d50971f651d330d54df45e3024a3c554b0bd77439952 ;;
+        0002) name=pvr_queue-check-paired-and-chained-fragment-commands digest=66774da2ac960402551f67395c84af468d86e9e7fb5a62d8daac436ef70fdb51 ;;
+        0003) name=drm-imagination-acquire-vm_ctx-lock-before-mapping-m digest=9d870538f361cb9f6d2f31c55dca9616c1be1b6d806ecfd542755fd51f54b767 ;;
+        0004) name=drm-imagination-Propagate-map-failures-correctly-fro digest=36adf2cb4439a77b12899ecfe96eb4172dae39a5002bcb9fdfc1dcde75f3b8dc ;;
+        0005) name=drm-imagination-Fix-page-count-for-page-table-for-ma digest=558169c6577b4f63b2522c3ddb4772a71df551c75385927fa6e0fa51c2acf1be ;;
+        0006) name=drm-imagination-Size-page-table-preallocation-by-dev digest=66df6cb7d89ecc2c0cb625fd8a91cf3df33c9871e0dcb4678a1bf4e63c8609b0 ;;
+        0007) name=drm-imagination-Fix-reference-and-vm_bo-handling-in- digest=1f36f23510e6b2f2e8179df76d4e81cd7f354a27d34f63ffb14a3fdddfceadec ;;
     esac
     file="$prefix-$name.patch"
     download "$project/kernel/powervr-backport/$file" "$work/$file" "$digest"
