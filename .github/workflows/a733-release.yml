@@ -9,6 +9,11 @@ on:
         description: Full commit SHA from expej-mesa for Vulkan and OpenGL/GLES
         required: true
         type: string
+      publish:
+        description: Publish the ZIP on GitHub Releases after the build
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -102,7 +107,7 @@ jobs:
 
   release:
     name: Publish the A733 ZIP
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.publish
     needs: [powervr, userspace]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
